@@ -1,6 +1,6 @@
 import User from "../models/userModel.js";
 import jwt from "jsonwebtoken";
-
+import BlackList from "../models/blackListModel.js";
 import emailService from "../services/emailService.js";
 
 export const registerUser = async (req, res) => {
@@ -20,7 +20,7 @@ export const registerUser = async (req, res) => {
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
       expiresIn: "1d",
     });
-    res.cookie("token", token);
+    res.cookie("token", token, { httpOnly: true });
     res.status(201).json({
       message: "User registered successfully",
       user: {
@@ -30,7 +30,9 @@ export const registerUser = async (req, res) => {
       },
       token,
     });
-    await emailService.sendRegistrationEmail(user);
+    emailService
+      .sendRegistrationEmail(user)
+      .catch((err) => console.error("Email error:", err.message));
   } catch (error) {
     res.status(500).json({ message: "Error registering user", error });
   }
@@ -56,7 +58,7 @@ export const loginUser = async (req, res) => {
     const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
       expiresIn: "1d",
     });
-    res.cookie("token", token);
+    res.cookie("token", token, { httpOnly: true });
     res.status(200).json({
       message: "User logged in successfully",
       user: {
@@ -70,5 +72,27 @@ export const loginUser = async (req, res) => {
     res
       .status(500)
       .json({ message: "Error logging in user", error: error.message });
+  }
+};
+
+export const logoutUser = async (req, res) => {
+  try {
+    const token = req.cookies.token;
+    if (!token) {
+      return res.status(400).json({
+        message: "No token found",
+      });
+    }
+
+    await BlackList.create({ token });
+    res.clearCookie("token");
+    res.status(200).json({
+      message: "User logged out successfully",
+    });
+  } catch (error) {
+    res.status(500).json({
+      message: "Error logging out user",
+      error: error.message,
+    });
   }
 };

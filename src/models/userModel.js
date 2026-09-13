@@ -13,7 +13,7 @@ const userSchema = new mongoose.Schema(
       lowercase: true,
       required: [true, "Please enter an email"],
       unique: [true, "email must be unique"],
-      match: [/^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$/, "Please enter a valid email"],
+      match: [/^\S+@\S+\.\S+$/, "Please enter a valid email"],
     },
     password: {
       type: String,

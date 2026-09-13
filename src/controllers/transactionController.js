@@ -1,6 +1,9 @@
 import Transaction from "../models/transactionModel.js";
+
 import Ledger from "../models/ledgerModel.js";
+
 import emailService from "../services/emailService.js";
+
 import Account from "../models/accountModel.js";
 
 export const createTransaction = async (req, res) => {
@@ -10,6 +13,7 @@ export const createTransaction = async (req, res) => {
     const { fromAccount, toAccount, amount, idempotencyKey } = req.body;
 
     // 1. Validate input
+
     if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
       return res.status(400).json({
         message:
@@ -24,6 +28,7 @@ export const createTransaction = async (req, res) => {
     }
 
     // 2. Check idempotency first
+
     const existingTransaction = await Transaction.findOne({
       idempotencyKey,
     });
@@ -31,12 +36,15 @@ export const createTransaction = async (req, res) => {
     if (existingTransaction) {
       return res.status(200).json({
         message: `Transaction is ${existingTransaction.status.toLowerCase()}`,
+
         transaction: existingTransaction,
       });
     }
 
     // 3. Find accounts
+
     const fromUserAccount = await Account.findById(fromAccount);
+
     const toUserAccount = await Account.findById(toAccount);
 
     if (!fromUserAccount || !toUserAccount) {
@@ -45,7 +53,15 @@ export const createTransaction = async (req, res) => {
       });
     }
 
+    // Check account ownership
+    if (fromUserAccount.user.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        message: "You can only transfer from your own account",
+      });
+    }
+
     // 4. Check account status
+
     if (
       fromUserAccount.status !== "ACTIVE" ||
       toUserAccount.status !== "ACTIVE"
@@ -56,6 +72,7 @@ export const createTransaction = async (req, res) => {
     }
 
     // 5. Don't allow transfer to same account
+
     if (fromAccount === toAccount) {
       return res.status(400).json({
         message: "Cannot transfer money to the same account",
@@ -63,6 +80,7 @@ export const createTransaction = async (req, res) => {
     }
 
     // 6. Check balance
+
     const balance = await fromUserAccount.getBalance();
 
     if (balance < amount) {
@@ -72,83 +90,113 @@ export const createTransaction = async (req, res) => {
     }
 
     // 7. Start MongoDB transaction
+
     session = await Transaction.startSession();
+
     session.startTransaction();
 
     // 8. Create transaction record
+
     const transactions = await Transaction.create(
       [
         {
           fromAccount,
+
           toAccount,
+
           amount,
+
           idempotencyKey,
+
           status: "PENDING",
         },
       ],
+
       { session },
     );
 
     const transaction = transactions[0];
 
     // 9. Create DEBIT ledger entry
+
     await Ledger.create(
       [
         {
           account: fromAccount,
+
           type: "DEBIT",
+
           amount,
+
           transaction: transaction._id,
         },
       ],
+
       { session },
     );
 
     // 10. Create CREDIT ledger entry
+
     await Ledger.create(
       [
         {
           account: toAccount,
+
           type: "CREDIT",
+
           amount,
+
           transaction: transaction._id,
         },
       ],
+
       { session },
     );
 
     // 11. Mark transaction completed
+
     transaction.status = "COMPLETED";
 
     await transaction.save({ session });
 
     // 12. Commit everything
+
     await session.commitTransaction();
 
     // 13. Close session
+
     session.endSession();
+
     session = null;
 
     // 14. Send email AFTER successful commit
-    await emailService.sendTransactionEmail(
-      fromUserAccount.user,
-      `You have sent ${amount} from your account ${fromAccount} to account ${toAccount}. Transaction ID: ${transaction._id}`,
-    );
+    emailService
+      .sendTransactionEmail(req.user, {
+        amount,
+        type: "DEBIT",
+        date: new Date().toLocaleDateString(),
+      })
+      .catch((err) => console.error("Email error:", err.message));
 
     // 15. Response
+
     return res.status(201).json({
       message: "Transaction completed successfully",
+
       transaction,
     });
   } catch (error) {
     // Rollback database transaction
+
     if (session) {
       await session.abortTransaction();
+
       session.endSession();
     }
 
     return res.status(500).json({
       message: "Error creating transaction",
+
       error: error.message,
     });
   }
@@ -201,39 +249,44 @@ export const createInitialFundsTransaction = async (req, res) => {
       });
     }
 
-    // 5. Find system account
-    const fromUserAccount = await Account.findOne({
-      systemUser: true,
+    // 5. Find or auto-create SYSTEM account
+    // The system account acts as a mint — it has no balance restriction
+    let fromUserAccount = await Account.findOne({
       user: req.user._id,
+      status: "ACTIVE",
     });
 
     if (!fromUserAccount) {
-      return res.status(404).json({
-        message: "System account not found",
+      fromUserAccount = await Account.create({
+        user: req.user._id,
+        status: "ACTIVE",
+        currency: "INR",
       });
     }
 
-    // 6. Start transaction
+    // Check: Cannot transfer to system account itself
+    if (fromUserAccount._id.toString() === toAccount.toString()) {
+      return res.status(400).json({
+        message: "Cannot add initial funds to the system account itself. toAccount must be a client/user account.",
+      });
+    }
+
+    // 6. Start MongoDB transaction
     session = await Transaction.startSession();
     session.startTransaction();
 
-    // 7. Create transaction
-    const transactions = await Transaction.create(
-      [
-        {
-          fromAccount: fromUserAccount._id,
-          toAccount,
-          amount,
-          idempotencyKey,
-          status: "PENDING",
-        },
-      ],
-      { session },
-    );
+    // 7. Create transaction document
+    const transaction = new Transaction({
+      fromAccount: fromUserAccount._id,
+      toAccount,
+      amount,
+      idempotencyKey,
+      status: "PENDING",
+    });
 
-    const transaction = transactions[0];
+    await transaction.save({ session });
 
-    // 8. Debit system account
+    // 8. Debit SYSTEM account
     await Ledger.create(
       [
         {
@@ -246,7 +299,7 @@ export const createInitialFundsTransaction = async (req, res) => {
       { session },
     );
 
-    // 9. Credit user's account
+    // 9. Credit USER account
     await Ledger.create(
       [
         {
@@ -259,7 +312,7 @@ export const createInitialFundsTransaction = async (req, res) => {
       { session },
     );
 
-    // 10. Complete transaction
+    // 10. Mark transaction completed
     transaction.status = "COMPLETED";
 
     await transaction.save({ session });
