@@ -9,6 +9,9 @@ dotenv.config()
 const app = express()
 app.use(express.json())
 app.use(cookieParser())
+app.get('/', (req, res) => {
+  res.send('Welcome to the Banking API');
+})
 app.use('/api/auth', router)
 app.use('/api/accounts', accountRouter)
 app.use('/api/transactions', transactionRouter)
