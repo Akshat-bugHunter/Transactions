@@ -12,7 +12,7 @@ export const createTransaction = async (req, res) => {
   try {
     const { fromAccount, toAccount, amount, idempotencyKey } = req.body;
 
-    // 1. Validate input
+  
 
     if (!fromAccount || !toAccount || !amount || !idempotencyKey) {
       return res.status(400).json({
